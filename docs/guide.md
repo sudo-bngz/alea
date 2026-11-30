@@ -518,6 +518,22 @@ print needs. `palette` colours the heights, as it does an image. Godot,
 Blender and the others open the file as it is: `examples/terrain.alea`
 makes a piece of land this way, another one for every seed.
 
+**A world in pieces.** A field doesn't stop at the canvas. `region:` chooses
+the window to sculpt, and tiles cut side by side meet exactly, each already
+at its place in the file:
+
+```alea
+render sculpture(land, format: "glb", mode: "surface", unit: "m", side: 100,
+                 resolution: 65, region: [0, 0, 1, 1])
+render sculpture(land, format: "glb", mode: "surface", unit: "m", side: 100,
+                 resolution: 65, region: [1, 0, 2, 1])
+```
+
+With a region, heights are no longer stretched to each tile's own lowest and
+highest point (the tiles would disagree): the values 0 and 1 are the floor
+and the top, or the two ends of `range:`. `examples/world.alea` cuts four
+tiles from one land.
+
 ---
 
 ## 15. Works made of works
