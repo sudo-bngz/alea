@@ -1063,6 +1063,17 @@ A tile and a disc also carry texture coordinates, the field's own x and y,
 so an image of the same field (`render image`) fits the mesh as a texture.
 `unit`, `palette` and `mode: "surface"` need `format: "glb"`.
 
+With `unit: "m"` the sizes can be those of small things too: `side` and
+`height` go down to 0.001. A cylinder stands on the ground at the origin,
+its axis upright; a sphere rests on the ground above the origin: ready to be
+placed in a scene.
+
+In Godot, two settings make the colours show as alea made them: on the
+mesh's material, turn on `vertex_color_use_as_albedo` (it is off after
+import), and leave `vertex_color_is_srgb` off, because glTF colours are
+linear. `examples/stones.alea` makes a few low-poly things to find in a
+landscape this way.
+
 ### Palettes
 
 `palette` is a name or a list of colours.

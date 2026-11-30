@@ -514,8 +514,11 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
     }
     let palette = if given("palette") || given("bands") { Some(r.palette()?) } else { None };
     let side = r.number("side", 100.0)?;
-    if !(side >= 1.0 && side <= 2000.0) {
-        return err("`side` is in millimetres, from 1 to 2000", "side");
+    // the limits are a printer's, in millimetres; in metres they are the same sizes
+    let mm = 0.001 / to_metres;
+    let (unit, least) = if to_metres == 1.0 { ("metres", "0.001") } else { ("millimetres", "1") };
+    if !(side >= mm && side <= 2000.0) {
+        return err(&format!("`side` is in {unit}, from {least} to 2000"), "side");
     }
 
     // a lithophane is a thin plate: its thickness goes from `thin` (light) to `thick` (dark)
@@ -539,7 +542,7 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
                 return err(&format!("`{name}:` is for lithophanes: add `mode: \"lithophane\"`"), name);
             }
         }
-        (r.number("relief", 0.25)?, if open { 0.0 } else { r.number("base", 4.0)?.max(0.5) })
+        (r.number("relief", 0.25)?, if open { 0.0 } else { r.number("base", 4.0 * if to_metres == 1.0 { side / 100.0 } else { 1.0 })?.max(0.5 * mm) })
     };
 
     for name in ["height", "profile", "hollow"] {
@@ -548,8 +551,8 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
         }
     }
     let height = r.number("height", side)?;
-    if !(height >= 1.0 && height <= 2000.0) {
-        return err("`height` is in millimetres, from 1 to 2000", "height");
+    if !(height >= mm && height <= 2000.0) {
+        return err(&format!("`height` is in {unit}, from {least} to 2000"), "height");
     }
     let profile = match r.named.get("profile") {
         None => vec![1.0, 1.0],
@@ -565,10 +568,10 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
     let hollow = r.number("hollow", 0.0)?;
     if hollow != 0.0 {
         let narrowest = profile.iter().cloned().fold(f64::INFINITY, f64::min) * side / 2.0;
-        if hollow < 0.4 {
-            return err("`hollow` is the wall's thickness in millimetres, at least 0.4", "hollow");
+        if hollow < 0.4 * mm {
+            return err("`hollow` is the wall's thickness, at least 0.4 mm", "hollow");
         }
-        if narrowest - hollow - relief.min(0.0).abs() * side < 1.0 {
+        if narrowest - hollow - relief.min(0.0).abs() * side < mm {
             return err("the wall is thicker than the narrowest part of the cylinder: lower `hollow`, or widen `side` or `profile`", "hollow");
         }
         if base >= height {
@@ -1198,7 +1201,7 @@ fn cylinder(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
     let (around, rows) = (n - 1, n);
     let polar = |i: usize, r: f64, z: f64| -> P3 {
         let th = std::f64::consts::TAU * i as f64 / around as f64;
-        [r.max(0.1) * th.cos(), r.max(0.1) * th.sin(), z]
+        [r.max(spec.side * 1e-3) * th.cos(), r.max(spec.side * 1e-3) * th.sin(), z]
     };
     let level = |j: usize, from: f64| from + (1.0 - j as f64 / (rows - 1) as f64) * (h - from);
     // a lithophane grows outwards from a smooth inside
@@ -1239,7 +1242,7 @@ fn sphere(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
     let lift = r0 + spec.relief.max(0.0) * spec.side; // sits on z = 0 at most
     let at = |i: usize, j: usize, hgt: f64| -> P3 {
         let (th, phi) = (std::f64::consts::TAU * i as f64 / around as f64, std::f64::consts::PI * j as f64 / (n - 1) as f64);
-        let r = (r0 + hgt * spec.relief * spec.side).max(0.1);
+        let r = (r0 + hgt * spec.relief * spec.side).max(spec.side * 1e-3);
         [r * phi.sin() * th.cos(), r * phi.sin() * th.sin(), lift + r * phi.cos()]
     };
     // a pole is one point, the mean of its row; the rows near it lean towards it,
