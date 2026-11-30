@@ -20,6 +20,7 @@ node_modules/
 *.gif
 *.wav
 *.stl
+*.glb
 
 # Keep tracked assets and documentation media
 !assets/**

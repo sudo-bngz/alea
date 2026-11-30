@@ -503,6 +503,21 @@ render sculpture(photo.luma, mode: "lithophane", side: 90, resolution: 300)
 otherwise). Add `shape: "cylinder"` and the plate becomes a tube to stand
 over a lamp: `examples/lithophane.alea` makes both.
 
+**For a game.** An STL is made to be printed. `format: "glb"` writes the same
+sculpture for a game engine or a 3D scene: smooth, in metres, and in colour.
+
+```alea
+let hills = clouds(scale: 3) * 0.7 + clouds(scale: 9) * 0.3
+render sculpture(hills, format: "glb", mode: "surface", unit: "m",
+                 side: 100, relief: 0.2, palette: "lichen")
+```
+
+`unit: "m"` makes `side` a hundred metres instead of a hundred millimetres.
+`mode: "surface"` keeps the surface alone, without the base and the walls a
+print needs. `palette` colours the heights, as it does an image. Godot,
+Blender and the others open the file as it is: `examples/terrain.alea`
+makes a piece of land this way, another one for every seed.
+
 ---
 
 ## 15. Works made of works

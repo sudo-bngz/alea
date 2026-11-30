@@ -23,6 +23,7 @@ pub fn render_all(ed: &Edition, dir: &Path, slug: &str) -> Res<Vec<(String, Path
             "video" if media::video_spec(r)?.gif => "gif",
             "video" => "mp4",
             "midi" => "mid",
+            "sculpture" if media::sculpture_spec(r)?.glb => "glb",
             _ => "stl",
         };
         let path = dir.join(format!("{slug}-{:016x}{suffix}.{ext}", ed.seed));
@@ -73,8 +74,10 @@ fn write_wav(path: &Path, channels: &[Vec<f64>]) -> Res<()> {
 fn sculpture(ed: &Edition, r: &Render, path: &Path) -> Res<()> {
     let s = media::sculpture_spec(r)?;
     let f = r.required_field(0, "the field to sculpt")?;
-    let mesh = media::sculpture_mesh(&media::heights(f, &s, ed.seed), &s);
-    std::fs::write(path, media::stl_bytes(&mesh, ed.seed)).map_err(|e| io_err(path, e))
+    let heights = media::heights(f, &s, ed.seed);
+    let (mesh, parts) = media::sculpture_parts(&heights, &s);
+    let bytes = if s.glb { media::glb_bytes(&mesh, &parts, &heights, &s, &ed.name, ed.seed) } else { media::stl_bytes(&mesh, ed.seed) };
+    std::fs::write(path, bytes).map_err(|e| io_err(path, e))
 }
 
 /// `t` runs from 0 to 1 over the video. Frames are streamed straight into
