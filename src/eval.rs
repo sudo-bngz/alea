@@ -4295,6 +4295,48 @@ mod files_tests {
 }
 
 #[cfg(test)]
+mod region_tests {
+    use super::*;
+    use crate::media;
+
+    /// Two tiles cut side by side from one field share their edge exactly:
+    /// the same heights, and the same slope one step either side of it.
+    #[test]
+    fn neighbouring_tiles_meet() {
+        let dir = std::env::temp_dir().join(format!("alea-region-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("w.alea");
+        let tile = |r: &str| format!("  render sculpture(land, format: \"glb\", mode: \"surface\", resolution: 17, region: {r})\n");
+        let body = format!("  let land = 0.5 + 0.3 * sin(x * 7 + ~between(0, 6)) * cos(y * 5)\n{}{}{}", tile("[0, 0, 1, 1]"), tile("[1, 0, 2, 1]"), tile("[0, 1, 1, 2]"));
+        std::fs::write(&path, format!("work W {{\n{body}}}\n")).unwrap();
+        let ed = resolve(&crate::library::load(path.to_str().unwrap()).unwrap(), 3).unwrap();
+        let made: Vec<_> = ed
+            .renders
+            .iter()
+            .map(|r| {
+                let s = media::sculpture_spec(r).unwrap();
+                let f = r.required_field(0, "f").unwrap();
+                (media::heights(f, &s, ed.seed), media::halo(f, &s, ed.seed).unwrap(), s)
+            })
+            .collect();
+        let (n, m) = (17, 19);
+        let (a, right, below) = (&made[0], &made[1], &made[2]);
+        for k in 0..n {
+            assert_eq!(a.0[k * n + n - 1], right.0[k * n], "the right edge, row {k}");
+            assert_eq!(a.0[(n - 1) * n + k], below.0[k], "the bottom edge, column {k}");
+            // one step past the shared edge, each sees what the other has
+            assert!((a.1[(k + 1) * m + m - 1] - right.0[k * n + 1]).abs() < 1e-12);
+            assert!((right.1[(k + 1) * m] - a.0[k * n + n - 2]).abs() < 1e-12);
+        }
+        // and they sit side by side: one tile's width apart
+        assert_eq!((a.2.origin, right.2.origin, below.2.origin), ([0.0, 0.0], [100.0, 0.0], [0.0, -100.0]));
+        // heights are not stretched to each tile's own extremes
+        assert_eq!(a.2.range, Some((0.0, 1.0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
 mod timeline_tests {
     use super::*;
 

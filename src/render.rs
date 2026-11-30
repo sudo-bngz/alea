@@ -76,7 +76,7 @@ fn sculpture(ed: &Edition, r: &Render, path: &Path) -> Res<()> {
     let f = r.required_field(0, "the field to sculpt")?;
     let heights = media::heights(f, &s, ed.seed);
     let (mesh, parts) = media::sculpture_parts(&heights, &s);
-    let bytes = if s.glb { media::glb_bytes(&mesh, &parts, &heights, &s, &ed.name, ed.seed) } else { media::stl_bytes(&mesh, ed.seed) };
+    let bytes = if s.glb { media::glb_bytes(&mesh, &parts, &heights, media::halo(f, &s, ed.seed).as_deref(), &s, &ed.name, ed.seed) } else { media::stl_bytes(&mesh, ed.seed) };
     std::fs::write(path, bytes).map_err(|e| io_err(path, e))
 }
 

@@ -1,0 +1,26 @@
+// World: one land, cut into tiles for a game.
+// A field goes on beyond the canvas: `region` chooses the window to sculpt.
+// The four tiles meet exactly along their edges, and each is already at its
+// place in its file: load the four in Godot or Blender and the land is whole.
+// Another seed, another world.
+
+work World {
+  let rough = ~between(0.15, 0.4)
+  let land  = clouds(scale: ~between(2, 4)) * (1 - rough) + clouds(scale: ~between(7, 12)) * rough
+
+  // from the sea bed to the snow
+  let heights = [[0, "#1d3b53"], [0.38, "#2f6f8f"], [0.42, "#d9c38a"], [0.48, "#5d8a3a"],
+                 [0.66, "#3f6b2e"], [0.8, "#7a6a55"], [0.92, "#f2f2f2"]]
+
+  // one tile: a hundred metres of the land. `range` is what counts as the
+  // lowest and the highest point, the same for every tile.
+  let tile(cx, cy) = [cx, cy, cx + 1, cy + 1]
+  render sculpture(land, region: tile(0, 0), format: "glb", mode: "surface", unit: "m",
+                   side: 100, relief: 0.4, range: [0.2, 0.9], resolution: 65, palette: heights)
+  render sculpture(land, region: tile(1, 0), format: "glb", mode: "surface", unit: "m",
+                   side: 100, relief: 0.4, range: [0.2, 0.9], resolution: 65, palette: heights)
+  render sculpture(land, region: tile(0, 1), format: "glb", mode: "surface", unit: "m",
+                   side: 100, relief: 0.4, range: [0.2, 0.9], resolution: 65, palette: heights)
+  render sculpture(land, region: tile(1, 1), format: "glb", mode: "surface", unit: "m",
+                   side: 100, relief: 0.4, range: [0.2, 0.9], resolution: 65, palette: heights)
+}

@@ -1059,6 +1059,30 @@ edition's seed is in the file (`extras.edition`).
 | `palette`, `bands` | none | the colours of the heights, as for an image, stored as vertex colours. Without them the mesh is plain white |
 | `mode: "surface"` | | no base and no walls, only the sculpted surface, seen from both sides: a terrain, a shell. On a cylinder, the outside alone, open at both ends |
 
+**Pieces of a larger field.** A field goes on beyond the canvas, and
+`region:` says which window of it to sculpt: `[x0, y0, x1, y1]`, the canvas
+being `[0, 0, 1, 1]`. Tiles cut side by side (`[0, 0, 1, 1]`, `[1, 0, 2, 1]`,
+`[0, 1, 1, 2]`…) meet exactly: the same heights, colours and shading along the
+edge they share, with no seam.
+
+| Option | Default | |
+|---|---|---|
+| `region` | the canvas | `[x0, y0, x1, y1]`, the window of the field. Square for a tile or a disc |
+| `range` | the field's own lowest and highest; `[0, 1]` with a `region` | `[low, high]`: the values that are the lowest and the highest point. Values beyond are clipped |
+
+Without `range`, a sculpture stretches its heights between the lowest and the
+highest value it finds. Each piece of a world would then stretch differently,
+so with `region` the range is fixed, `[0, 1]` unless you give another: keep
+the field within it. `side` is the size of one tile, whatever its region. In
+a GLB, each tile is already at its place: `[1, 0, 2, 1]` sits one `side` to
+the right of `[0, 0, 1, 1]`, and `[0, 1, 1, 2]` one `side` nearer (towards
++z). Load them together and the land is whole.
+
+For the edges to meet, neighbouring tiles need the same `resolution`, or
+resolutions of the form 2ᵏ + 1 (33, 65, 129): a tile at 65 has every other
+point of its neighbour at 129, which is what levels of detail need. A region
+twice as large with twice the `side` is the same land, seen from further.
+
 A tile and a disc also carry texture coordinates, the field's own x and y,
 so an image of the same field (`render image`) fits the mesh as a texture.
 `unit`, `palette` and `mode: "surface"` need `format: "glb"`.

@@ -231,6 +231,13 @@ pub struct SculptureSpec {
     pub to_metres: f64,
     /// The colours of the heights, in a GLB.
     pub palette: Option<Palette>,
+    /// The window of the field that is sculpted, [x0, y0, x1, y1]; none: the canvas.
+    pub region: Option<[f64; 4]>,
+    /// The values that are the lowest and the highest point; none: the field's own
+    /// lowest and highest, found again for each sculpture.
+    pub range: Option<(f64, f64)>,
+    /// Where a GLB tile's corner sits, so that the tiles of one field fall into place.
+    pub origin: [f64; 2],
 }
 
 pub fn image_spec(r: &Render) -> Res<ImageSpec> {
@@ -467,7 +474,7 @@ pub fn video_spec(r: &Render) -> Res<VideoSpec> {
 }
 
 pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
-    r.check(1, &["resolution", "relief", "side", "base", "at", "shape", "height", "profile", "hollow", "mode", "thin", "thick", "format", "unit", "palette", "bands"])?;
+    r.check(1, &["resolution", "relief", "side", "base", "at", "shape", "height", "profile", "hollow", "mode", "thin", "thick", "format", "unit", "palette", "bands", "region", "range"])?;
     r.required_field(0, "the field to sculpt")?;
     let err = |msg: &str, name: &str| Err(Error::new(msg, r.span_of(name)));
     let given = |name: &str| r.named.contains_key(name);
@@ -513,6 +520,25 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
         }
     }
     let palette = if given("palette") || given("bands") { Some(r.palette()?) } else { None };
+    let region = match r.named.get("region") {
+        None => None,
+        Some((Val::List(items), span)) => {
+            let fixed: Vec<Option<f64>> = items.iter().map(|v| if let Val::Field(f) = v { f.constant() } else { None }).collect();
+            match fixed.as_slice() {
+                [Some(x0), Some(y0), Some(x1), Some(y1)] if x1 > x0 && y1 > y0 => {
+                    if matches!(shape, Shape::Tile | Shape::Disc) && ((x1 - x0) - (y1 - y0)).abs() > 1e-9 * (x1 - x0) {
+                        return Err(Error::new("this shape is as wide as it is deep: its `region` must be square", *span));
+                    }
+                    Some([*x0, *y0, *x1, *y1])
+                }
+                _ => return Err(Error::new("`region` is four fixed numbers, [x0, y0, x1, y1], with x1 > x0 and y1 > y0: the canvas is [0, 0, 1, 1]", *span)),
+            }
+        }
+        Some((_, span)) => return Err(Error::new("`region` is four fixed numbers, [x0, y0, x1, y1]", *span)),
+    };
+    // pieces of one field must agree on what is low and what is high: with a
+    // region, heights are no longer stretched to each piece's own extremes
+    let range = r.range()?.or(region.map(|_| (0.0, 1.0)));
     let side = r.number("side", 100.0)?;
     if !(side >= 1.0 && side <= 2000.0) {
         return err("`side` is in millimetres, from 1 to 2000", "side");
@@ -590,6 +616,12 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
         glb,
         to_metres,
         palette,
+        region,
+        range,
+        origin: match region {
+            Some([x0, _, x1, y1]) if glb && shape == Shape::Tile => [x0 * side / (x1 - x0), (1.0 - y1) * side / (x1 - x0)],
+            _ => [0.0, 0.0],
+        },
     })
 }
 
@@ -916,19 +948,78 @@ pub fn heights(f: &Field, spec: &SculptureSpec, seed: u64) -> Vec<f64> {
     // right edge, so there is no step where they meet.
     let round = matches!(spec.shape, Shape::Cylinder | Shape::Sphere);
     const SEAM: f64 = 0.1;
+    let width = spec.region.map_or(1.0, |r| r[2] - r[0]);
     let raw = par_map(n * n, |k| {
-        let (u, v) = ((k % n) as f64 / (n - 1) as f64, (k / n) as f64 / (n - 1) as f64);
-        let here = f.eval([u, v, spec.at], seed);
+        let u = (k % n) as f64 / (n - 1) as f64;
+        let (px, py) = field_point(spec, (k % n) as isize, (k / n) as isize);
+        let here = f.eval([px, py, spec.at], seed);
         if round && u < SEAM {
             let w = u / SEAM;
             let w = w * w * (3.0 - 2.0 * w);
-            f.eval([u + 1.0, v, spec.at], seed) * (1.0 - w) + here * w
+            f.eval([px + width, py, spec.at], seed) * (1.0 - w) + here * w
         } else {
             here
         }
     });
+    leveled(raw, spec)
+}
+
+/// The point of the field under the grid's point (i, j). The grid's edges are
+/// the region's edges exactly, so two neighbouring pieces compute the very
+/// same numbers along the edge they share.
+fn field_point(spec: &SculptureSpec, i: isize, j: isize) -> (f64, f64) {
+    let last = (spec.n - 1) as isize;
+    let along = |k: isize, lo: f64, hi: f64| {
+        if k == 0 {
+            lo
+        } else if k == last {
+            hi
+        } else {
+            lo + k as f64 / last as f64 * (hi - lo)
+        }
+    };
+    let [x0, y0, x1, y1] = spec.region.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    (along(i, x0, x1), along(j, y0, y1))
+}
+
+/// Values as heights from 0 to 1: between the ends of `range`, or between the
+/// lowest and the highest of these values.
+fn leveled(raw: Vec<f64>, spec: &SculptureSpec) -> Vec<f64> {
     let b = bounds(&raw);
-    raw.into_iter().map(|v| if spec.lithophane { 1.0 - normalize(v, b) } else { normalize(v, b) }).collect()
+    raw.into_iter()
+        .map(|v| {
+            let h = match spec.range {
+                Some((lo, hi)) => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
+                None => normalize(v, b),
+            };
+            if spec.lithophane { 1.0 - h } else { h }
+        })
+        .collect()
+}
+
+/// For a tile cut from a larger field: its heights and one more row all
+/// round, (n + 2)², so that the slope at its edges is the field's own and
+/// two neighbouring tiles are lit the same along their shared edge.
+pub fn halo(f: &Field, spec: &SculptureSpec, seed: u64) -> Option<Vec<f64>> {
+    if spec.region.is_none() || spec.shape != Shape::Tile {
+        return None;
+    }
+    let m = spec.n + 2;
+    let raw = par_map(m * m, |k| {
+        let (px, py) = field_point_beyond(spec, (k % m) as isize - 1, (k / m) as isize - 1);
+        f.eval([px, py, spec.at], seed)
+    });
+    Some(leveled(raw, spec))
+}
+
+/// As `field_point`, and one step past the edges.
+fn field_point_beyond(spec: &SculptureSpec, i: isize, j: isize) -> (f64, f64) {
+    let last = (spec.n - 1) as isize;
+    let [x0, y0, x1, y1] = spec.region.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let (sx, sy) = ((x1 - x0) / last as f64, (y1 - y0) / last as f64);
+    let (px, py) = field_point(spec, i.clamp(0, last), j.clamp(0, last));
+    // past an edge: one step from the edge itself, as the neighbour's first step is
+    (px + (i - i.clamp(0, last)) as f64 * sx, py + (j - j.clamp(0, last)) as f64 * sy)
 }
 
 type P3 = [f64; 3];
@@ -1031,7 +1122,7 @@ fn field_place(p: [f64; 3], spec: &SculptureSpec) -> (f64, f64) {
     use std::f64::consts::{PI, TAU};
     let turn = |x: f64, y: f64| (y.atan2(x) / TAU).rem_euclid(1.0);
     match spec.shape {
-        Shape::Tile | Shape::Disc => (p[0] / spec.side, 1.0 - p[1] / spec.side),
+        Shape::Tile | Shape::Disc => ((p[0] - spec.origin[0]) / spec.side, 1.0 - (p[1] - spec.origin[1]) / spec.side),
         Shape::Cylinder => (turn(p[0], p[1]), 1.0 - p[2] / spec.height),
         Shape::Sphere => {
             let z = p[2] - (spec.side / 2.0 + spec.relief.max(0.0) * spec.side);
@@ -1045,12 +1136,13 @@ fn field_place(p: [f64; 3], spec: &SculptureSpec) -> (f64, f64) {
 /// read: one mesh, in metres, y up, with shared points, smooth normals,
 /// the palette as vertex colours, and for a tile or a disc the field's own
 /// coordinates as texture coordinates.
-pub fn glb_bytes(tris: &[Tri], parts: &[u32], hts: &[f64], spec: &SculptureSpec, name: &str, seed: u64) -> Vec<u8> {
+pub fn glb_bytes(tris: &[Tri], parts: &[u32], hts: &[f64], halo: Option<&[f64]>, spec: &SculptureSpec, name: &str, seed: u64) -> Vec<u8> {
     use std::collections::HashMap;
     // points are shared within a part
     let mut index: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
     let mut points: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f64; 3]> = Vec::new();
+    let mut top: Vec<bool> = Vec::new();
     let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
     for (t, part) in tris.iter().zip(parts) {
         let [a, b, c] = t.map(|p| p.map(f64::from));
@@ -1061,6 +1153,7 @@ pub fn glb_bytes(tris: &[Tri], parts: &[u32], hts: &[f64], spec: &SculptureSpec,
             let k = *index.entry((*part, p.map(f32::to_bits))).or_insert_with(|| {
                 points.push(*p);
                 normals.push([0.0; 3]);
+                top.push(*part == 1);
                 points.len() as u32 - 1
             });
             for d in 0..3 {
@@ -1079,8 +1172,23 @@ pub fn glb_bytes(tris: &[Tri], parts: &[u32], hts: &[f64], spec: &SculptureSpec,
         let v = f64::from(c) / 255.0;
         (if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) as f32
     };
-    for (p, n) in points.iter().zip(&normals) {
+    for ((p, n), top) in points.iter().zip(&normals).zip(&top) {
         let p = p.map(f64::from);
+        // on a tile cut from a larger field, the top's slope comes from the field
+        // itself, one step past the edges included
+        let sloped = match halo {
+            Some(h) if *top => {
+                let (m, last) = (spec.n + 2, (spec.n - 1) as f64);
+                let (u, v) = field_place(p, spec);
+                let (i, j) = ((u * last).round() as usize + 1, (v * last).round() as usize + 1);
+                let at = |i: usize, j: usize| h[j * m + i] * spec.relief * spec.side;
+                let step = 2.0 * spec.side / last;
+                // the picture's rows run towards −y
+                Some([-(at(i + 1, j) - at(i - 1, j)) / step, (at(i, j + 1) - at(i, j - 1)) / step, 1.0])
+            }
+            _ => None,
+        };
+        let n = &sloped.unwrap_or(*n);
         let q = turned(p).map(|x| (x * s) as f32);
         for d in 0..3 {
             lo[d] = lo[d].min(q[d]);
@@ -1160,7 +1268,8 @@ fn tile(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
     let (n, side) = (spec.n, spec.side);
     let step = side / (n - 1) as f64;
     // the picture's top row is the far edge (y = side)
-    let at = |i: usize, j: usize, z: f64| -> P3 { [i as f64 * step, (n - 1 - j) as f64 * step, z] };
+    let [ox, oy] = spec.origin;
+    let at = |i: usize, j: usize, z: f64| -> P3 { [ox + i as f64 * step, oy + (n - 1 - j) as f64 * step, z] };
     let top = |i: usize, j: usize| at(i, j, spec.base + hts[j * n + i] * spec.relief * side);
     let bottom = |i: usize, j: usize| at(i, j, 0.0);
     m.sheet(n, n, false, true, top);
@@ -1313,7 +1422,7 @@ mod sculpture_tests {
     use std::collections::HashMap;
 
     fn spec(shape: Shape) -> SculptureSpec {
-        SculptureSpec { n: 24, relief: 0.1, side: 100.0, base: 4.0, at: 0.0, shape, height: 120.0, profile: vec![0.6, 1.0, 0.5, 0.8], hollow: 0.0, lithophane: false, open: false, glb: false, to_metres: 0.001, palette: None }
+        SculptureSpec { n: 24, relief: 0.1, side: 100.0, base: 4.0, at: 0.0, shape, height: 120.0, profile: vec![0.6, 1.0, 0.5, 0.8], hollow: 0.0, lithophane: false, open: false, glb: false, to_metres: 0.001, palette: None, region: None, range: None, origin: [0.0, 0.0] }
     }
 
     fn bumps(n: usize) -> Vec<f64> {
@@ -1363,7 +1472,7 @@ mod sculpture_tests {
                 let s = SculptureSpec { open, glb: true, base: if open { 0.0 } else { 4.0 }, palette: Palette::named("ink"), ..spec(shape) };
                 let hts = bumps(s.n);
                 let (tris, parts) = sculpture_parts(&hts, &s);
-                let glb = glb_bytes(&tris, &parts, &hts, &s, "W", 42);
+                let glb = glb_bytes(&tris, &parts, &hts, None, &s, "W", 42);
                 // the header, the JSON chunk and the binary chunk add up
                 assert_eq!(&glb[0..4], b"glTF");
                 assert_eq!(u32_at(&glb, 8), glb.len());
