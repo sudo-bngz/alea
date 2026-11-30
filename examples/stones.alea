@@ -1,0 +1,32 @@
+// Stones: things to find in a landscape, as GLB for a game.
+// A standing stone, a boulder, a broken column and an urn: low-poly, in
+// metres, standing on the ground at the origin, coloured by their relief.
+// Every seed is another set, so a world can hold a dozen of each, all
+// different:  alea examples/stones.alea --seed 1   (then 2, 3…)
+
+work Stones {
+  let rock   = ["#4b4a47", "#6f6c66", "#8d897f", "#a9a598", "#5f6b3f"]   // the last: moss on what stands out
+  let marble = ["#8c877d", "#cfc8b8", "#ece6d8"]
+  let clay   = ["#5d2f22", "#a4583c", "#c98a5e"]
+
+  // a standing stone: a tall cylinder, leaning outline, rough skin
+  let lean = ~between(0.75, 1.1)
+  render sculpture(clouds(scale: ~between(2, 4)), format: "glb", unit: "m", shape: "cylinder",
+                   side: ~between(1, 1.6), height: ~between(2.6, 4.2), resolution: 14, relief: 0.14,
+                   profile: [1, lean, ~between(0.6, 0.9), ~between(0.3, 0.55), 0.12], palette: rock)
+
+  // a boulder: a ball with deep relief
+  render sculpture(clouds(scale: ~between(1.5, 3)), format: "glb", unit: "m", shape: "sphere",
+                   side: ~between(1.2, 2.4), resolution: 12, relief: ~between(0.15, 0.3), palette: rock)
+
+  // a broken column: fluted, a little wider at the foot, cut at a chance height
+  let flutes = floor(~between(6, 10))
+  render sculpture(0.5 + 0.5 * cos(x * flutes * tau), format: "glb", unit: "m", shape: "cylinder",
+                   side: 0.9, height: ~between(1.2, 3.4), resolution: 2 * flutes + 1, relief: 0.05,
+                   profile: [1.25, 1.05, 1, 0.97, 0.95], palette: marble)
+
+  // an urn: hollow, with a belly and a neck
+  render sculpture(0.5 + 0.5 * sin(y * tau * 3), format: "glb", unit: "m", shape: "cylinder",
+                   side: 0.7, height: ~between(0.7, 1.1), resolution: 16, relief: 0.02, hollow: 0.04, base: 0.05,
+                   profile: [0.55, ~between(0.9, 1.15), ~between(0.8, 1), 0.45, 0.6], palette: clay)
+}
