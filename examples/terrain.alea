@@ -1,0 +1,19 @@
+// Terrain: a piece of land for a game, as a GLB.
+// Every edition is another land: how rough it is, how high, where the sea
+// stops. Open the file in Godot or Blender as it is: a hundred metres wide,
+// coloured by height, smooth, without the base and walls a print would need.
+
+work Terrain {
+  let rough = ~between(0.15, 0.45)
+  let land = clouds(scale: ~between(2, 4)) * (1 - rough) + clouds(scale: ~between(7, 12)) * rough
+
+  // from the sea bed to the snow
+  let heights = [[0, "#1d3b53"], [0.3, "#2f6f8f"], [0.34, "#d9c38a"], [0.42, "#5d8a3a"],
+                 [0.7, "#3f6b2e"], [0.85, "#7a6a55"], [1, "#f2f2f2"]]
+
+  render sculpture(land, format: "glb", mode: "surface", unit: "m",
+                   side: 100, relief: ~between(0.12, 0.3), resolution: 160, palette: heights)
+
+  // the same land from above, in the same colours: a map, or a texture for the mesh
+  render image(land, palette: heights, width: 1024)
+}

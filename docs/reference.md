@@ -1009,7 +1009,8 @@ the picture: text is not mirrored.
 | `relief` | 0.25 | height of the tallest point, as a fraction of `side` |
 | `base` | 4 | thickness of the base, or of a hollow cylinder's floor, in mm (at least 0.5) |
 | `at` | 0 | the moment `t` to sculpt |
-| `mode` | `"relief"` | `"lithophane"`: a thin plate to hold to the light, see below |
+| `mode` | `"relief"` | `"lithophane"`: a thin plate to hold to the light; `"surface"`: the sculpted surface alone (GLB only). Both below |
+| `format` | `"stl"` | `"glb"`: for a game engine or a 3D scene, see below |
 
 | Shape | What it makes |
 |---|---|
@@ -1043,6 +1044,24 @@ thick where it is low. Give it a picture's `.luma`. It works on the shapes
 | `thick` | 3 | thickness in mm where it is lowest (at most 20) |
 
 `relief`, `base` and `hollow` don't apply to a lithophane.
+
+**GLB.** `format: "glb"` writes the sculpture as a GLB, the binary glTF that
+game engines (Godot, Unity, Unreal, three.js) and 3D tools (Blender) open
+directly. It is one mesh named after the work, in metres with y up, as glTF
+asks: a tile lies on the ground, its picture's top edge away from you
+(towards −z). Points are shared and carry normals, so the surface is shaded
+smoothly, with a crease where two parts meet (the top and the walls). The
+edition's seed is in the file (`extras.edition`).
+
+| Option | Default | |
+|---|---|---|
+| `unit` | `"mm"` | `"m"`: `side`, `height`, `base` and `hollow` are metres, the scale of a world. In `"mm"` the object keeps its printed size (`side: 100` is 0.1 m) |
+| `palette`, `bands` | none | the colours of the heights, as for an image, stored as vertex colours. Without them the mesh is plain white |
+| `mode: "surface"` | | no base and no walls, only the sculpted surface, seen from both sides: a terrain, a shell. On a cylinder, the outside alone, open at both ends |
+
+A tile and a disc also carry texture coordinates, the field's own x and y,
+so an image of the same field (`render image`) fits the mesh as a texture.
+`unit`, `palette` and `mode: "surface"` need `format: "glb"`.
 
 ### Palettes
 

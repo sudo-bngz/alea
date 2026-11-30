@@ -223,6 +223,14 @@ pub struct SculptureSpec {
     pub hollow: f64,
     /// Thin where the field is high, so light shines through: heights are inverted.
     pub lithophane: bool,
+    /// Only the sculpted surface, no base and no walls: for a game, not a printer.
+    pub open: bool,
+    /// Written as GLB (glTF) instead of STL.
+    pub glb: bool,
+    /// From the sculpture's unit to metres, glTF's unit: 0.001 (mm) or 1 (m).
+    pub to_metres: f64,
+    /// The colours of the heights, in a GLB.
+    pub palette: Option<Palette>,
 }
 
 pub fn image_spec(r: &Render) -> Res<ImageSpec> {
@@ -459,7 +467,7 @@ pub fn video_spec(r: &Render) -> Res<VideoSpec> {
 }
 
 pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
-    r.check(1, &["resolution", "relief", "side", "base", "at", "shape", "height", "profile", "hollow", "mode", "thin", "thick"])?;
+    r.check(1, &["resolution", "relief", "side", "base", "at", "shape", "height", "profile", "hollow", "mode", "thin", "thick", "format", "unit", "palette", "bands"])?;
     r.required_field(0, "the field to sculpt")?;
     let err = |msg: &str, name: &str| Err(Error::new(msg, r.span_of(name)));
     let given = |name: &str| r.named.contains_key(name);
@@ -471,11 +479,40 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
         "sphere" => Shape::Sphere,
         _ => return err("`shape` must be \"tile\", \"disc\", \"cylinder\" or \"sphere\"", "shape"),
     };
-    let lithophane = match r.string("mode", "relief")?.as_str() {
-        "relief" => false,
-        "lithophane" => true,
-        _ => return err("`mode` must be \"relief\" or \"lithophane\"", "mode"),
+    let (lithophane, open) = match r.string("mode", "relief")?.as_str() {
+        "relief" => (false, false),
+        "lithophane" => (true, false),
+        "surface" => (false, true),
+        _ => return err("`mode` must be \"relief\", \"lithophane\" or \"surface\"", "mode"),
     };
+    let glb = match r.string("format", "stl")?.as_str() {
+        "stl" => false,
+        "glb" => true,
+        _ => return err("`format` must be \"stl\" (to print) or \"glb\" (for a game or a 3D scene)", "format"),
+    };
+    let to_metres = match r.string("unit", "mm")?.as_str() {
+        "mm" => 0.001,
+        "m" => 1.0,
+        _ => return err("`unit` must be \"mm\" or \"m\"", "unit"),
+    };
+    if !glb {
+        if open {
+            return err("a surface alone has no thickness and can't be printed: add `format: \"glb\"`", "mode");
+        }
+        for (name, why) in [("unit", "an STL is in millimetres"), ("palette", "an STL has no colours"), ("bands", "an STL has no colours")] {
+            if given(name) {
+                return err(&format!("{why}: `{name}:` goes with `format: \"glb\"`"), name);
+            }
+        }
+    }
+    if open {
+        for name in ["base", "hollow"] {
+            if given(name) {
+                return err(&format!("a surface has no base and no walls: `{name}:` doesn't apply"), name);
+            }
+        }
+    }
+    let palette = if given("palette") || given("bands") { Some(r.palette()?) } else { None };
     let side = r.number("side", 100.0)?;
     if !(side >= 1.0 && side <= 2000.0) {
         return err("`side` is in millimetres, from 1 to 2000", "side");
@@ -502,7 +539,7 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
                 return err(&format!("`{name}:` is for lithophanes: add `mode: \"lithophane\"`"), name);
             }
         }
-        (r.number("relief", 0.25)?, r.number("base", 4.0)?.max(0.5))
+        (r.number("relief", 0.25)?, if open { 0.0 } else { r.number("base", 4.0)?.max(0.5) })
     };
 
     for name in ["height", "profile", "hollow"] {
@@ -549,6 +586,10 @@ pub fn sculpture_spec(r: &Render) -> Res<SculptureSpec> {
         profile,
         hollow,
         lithophane,
+        open,
+        glb,
+        to_metres,
+        palette,
     })
 }
 
@@ -892,9 +933,25 @@ pub fn heights(f: &Field, spec: &SculptureSpec, seed: u64) -> Vec<f64> {
 
 type P3 = [f64; 3];
 
-struct Mesh(Vec<Tri>);
+/// The triangles, and for each the part of the sculpture it belongs to (its
+/// top, a wall, its base…): shading is smooth within a part, and creased
+/// between two.
+#[derive(Default)]
+struct Mesh {
+    tris: Vec<Tri>,
+    parts: Vec<u32>,
+    part: u32,
+    /// The next sheets and fans continue the same part.
+    joined: bool,
+}
 
 impl Mesh {
+    fn begin(&mut self) {
+        if !self.joined {
+            self.part += 1;
+        }
+    }
+
     fn tri(&mut self, a: P3, b: P3, c: P3, flip: bool) {
         let f = |p: P3| p.map(|x| x as f32);
         let (a, b, c) = (f(a), f(b), f(c));
@@ -902,11 +959,13 @@ impl Mesh {
         if a == b || b == c || a == c {
             return;
         }
-        self.0.push(if flip { [a, c, b] } else { [a, b, c] });
+        self.tris.push(if flip { [a, c, b] } else { [a, b, c] });
+        self.parts.push(self.part);
     }
 
     /// A sheet of `cols` × `rows` points; `wrap` joins the last column to the first.
     fn sheet(&mut self, cols: usize, rows: usize, wrap: bool, flip: bool, p: impl Fn(usize, usize) -> P3) {
+        self.begin();
         for j in 0..rows - 1 {
             for i in 0..if wrap { cols } else { cols - 1 } {
                 let i1 = (i + 1) % cols;
@@ -919,6 +978,7 @@ impl Mesh {
 
     /// A closed ring of `count` points, joined to a centre.
     fn fan(&mut self, count: usize, flip: bool, centre: P3, ring: impl Fn(usize) -> P3) {
+        self.begin();
         for i in 0..count {
             self.tri(centre, ring(i), ring((i + 1) % count), flip);
         }
@@ -951,14 +1011,149 @@ fn profile_at(profile: &[f64], s: f64) -> f64 {
 /// The sculpture: a closed solid, ready for a 3D-printing slicer (mm, z up).
 /// Seen from the front or from above, it reads like the picture: not mirrored.
 pub fn sculpture_mesh(hts: &[f64], spec: &SculptureSpec) -> Vec<Tri> {
-    let mut m = Mesh(Vec::with_capacity(4 * spec.n * spec.n + 8 * spec.n));
+    sculpture_parts(hts, spec).0
+}
+
+/// The same, with the part each triangle belongs to.
+pub fn sculpture_parts(hts: &[f64], spec: &SculptureSpec) -> (Vec<Tri>, Vec<u32>) {
+    let mut m = Mesh::default();
     match spec.shape {
         Shape::Tile => tile(&mut m, hts, spec),
         Shape::Disc => disc(&mut m, hts, spec),
         Shape::Cylinder => cylinder(&mut m, hts, spec),
         Shape::Sphere => sphere(&mut m, hts, spec),
     }
-    m.0
+    (m.tris, m.parts)
+}
+
+/// Where a point of the sculpture comes from in the field: (u, v) in [0, 1]².
+fn field_place(p: [f64; 3], spec: &SculptureSpec) -> (f64, f64) {
+    use std::f64::consts::{PI, TAU};
+    let turn = |x: f64, y: f64| (y.atan2(x) / TAU).rem_euclid(1.0);
+    match spec.shape {
+        Shape::Tile | Shape::Disc => (p[0] / spec.side, 1.0 - p[1] / spec.side),
+        Shape::Cylinder => (turn(p[0], p[1]), 1.0 - p[2] / spec.height),
+        Shape::Sphere => {
+            let z = p[2] - (spec.side / 2.0 + spec.relief.max(0.0) * spec.side);
+            let r = (p[0] * p[0] + p[1] * p[1] + z * z).sqrt().max(1e-9);
+            (turn(p[0], p[1]), (z / r).clamp(-1.0, 1.0).acos() / PI)
+        }
+    }
+}
+
+/// The sculpture as a GLB, the binary glTF that game engines and 3D tools
+/// read: one mesh, in metres, y up, with shared points, smooth normals,
+/// the palette as vertex colours, and for a tile or a disc the field's own
+/// coordinates as texture coordinates.
+pub fn glb_bytes(tris: &[Tri], parts: &[u32], hts: &[f64], spec: &SculptureSpec, name: &str, seed: u64) -> Vec<u8> {
+    use std::collections::HashMap;
+    // points are shared within a part
+    let mut index: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
+    let mut points: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f64; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
+    for (t, part) in tris.iter().zip(parts) {
+        let [a, b, c] = t.map(|p| p.map(f64::from));
+        let (e1, e2) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        // not normalized: a larger triangle weighs more
+        let face = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        for p in t {
+            let k = *index.entry((*part, p.map(f32::to_bits))).or_insert_with(|| {
+                points.push(*p);
+                normals.push([0.0; 3]);
+                points.len() as u32 - 1
+            });
+            for d in 0..3 {
+                normals[k as usize][d] += face[d];
+            }
+            indices.push(k);
+        }
+    }
+    // z up, millimetres → y up, metres: (x, y, z) → (x, z, -y)
+    let s = spec.to_metres;
+    let turned = |p: [f64; 3]| [p[0], p[2], -p[1]];
+    let uv = matches!(spec.shape, Shape::Tile | Shape::Disc);
+    let (mut pos, mut nor, mut col, mut tex) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    let linear = |c: u8| {
+        let v = f64::from(c) / 255.0;
+        (if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) as f32
+    };
+    for (p, n) in points.iter().zip(&normals) {
+        let p = p.map(f64::from);
+        let q = turned(p).map(|x| (x * s) as f32);
+        for d in 0..3 {
+            lo[d] = lo[d].min(q[d]);
+            hi[d] = hi[d].max(q[d]);
+        }
+        pos.extend(q.iter().flat_map(|x| x.to_le_bytes()));
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let n = if len > 0.0 { turned(n.map(|x| x / len)) } else { [0.0, 1.0, 0.0] };
+        nor.extend(n.iter().flat_map(|x| (*x as f32).to_le_bytes()));
+        let (u, v) = field_place(p, spec);
+        if let Some(pal) = &spec.palette {
+            let c = pal.color(height_at(hts, spec.n, u, v));
+            col.extend(c.iter().flat_map(|x| linear(*x).to_le_bytes()));
+        }
+        if uv {
+            tex.extend([u as f32, v as f32].iter().flat_map(|x| x.to_le_bytes()));
+        }
+    }
+    let idx: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+
+    let count = points.len();
+    let (mut bin, mut views, mut accessors, mut attributes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut add = |bytes: &[u8], target: u32, accessor: String| {
+        views.push(format!(r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":{target}}}"#, bin.len(), bytes.len()));
+        accessors.push(format!(r#"{{"bufferView":{},{accessor}}}"#, views.len() - 1));
+        bin.extend_from_slice(bytes);
+        accessors.len() - 1
+    };
+    let k = add(&pos, 34962, format!(r#""componentType":5126,"count":{count},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]"#, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    attributes.push(format!(r#""POSITION":{k}"#));
+    let k = add(&nor, 34962, format!(r#""componentType":5126,"count":{count},"type":"VEC3""#));
+    attributes.push(format!(r#""NORMAL":{k}"#));
+    if spec.palette.is_some() {
+        let k = add(&col, 34962, format!(r#""componentType":5126,"count":{count},"type":"VEC3""#));
+        attributes.push(format!(r#""COLOR_0":{k}"#));
+    }
+    if uv {
+        let k = add(&tex, 34962, format!(r#""componentType":5126,"count":{count},"type":"VEC2""#));
+        attributes.push(format!(r#""TEXCOORD_0":{k}"#));
+    }
+    let k = add(&idx, 34963, format!(r#""componentType":5125,"count":{},"type":"SCALAR""#, indices.len()));
+    let mut json = format!(
+        concat!(
+            r#"{{"asset":{{"version":"2.0","generator":"alea"}},"extras":{{"edition":"0x{seed:016x}"}},"scene":0,"scenes":[{{"nodes":[0]}}],"#,
+            r#""nodes":[{{"name":"{name}","mesh":0}}],"#,
+            r#""meshes":[{{"name":"{name}","primitives":[{{"attributes":{{{attributes}}},"indices":{k},"material":0}}]}}],"#,
+            r#""materials":[{{"name":"{name}","pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,1],"metallicFactor":0,"roughnessFactor":0.9}},"doubleSided":{double}}}],"#,
+            r#""buffers":[{{"byteLength":{length}}}],"bufferViews":[{views}],"accessors":[{accessors}]}}"#
+        ),
+        seed = seed,
+        name = name,
+        attributes = attributes.join(","),
+        k = k,
+        double = spec.open,
+        length = bin.len(),
+        views = views.join(","),
+        accessors = accessors.join(","),
+    )
+    .into_bytes();
+    while json.len() % 4 != 0 {
+        json.push(b' ');
+    }
+    let mut out = Vec::with_capacity(28 + json.len() + bin.len());
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&((28 + json.len() + bin.len()) as u32).to_le_bytes());
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&bin);
+    out
 }
 
 fn tile(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
@@ -969,6 +1164,9 @@ fn tile(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
     let top = |i: usize, j: usize| at(i, j, spec.base + hts[j * n + i] * spec.relief * side);
     let bottom = |i: usize, j: usize| at(i, j, 0.0);
     m.sheet(n, n, false, true, top);
+    if spec.open {
+        return;
+    }
     m.sheet(n, n, false, false, bottom);
     let side_of = |i: usize, j: usize, r: usize| if r == 0 { top(i, j) } else { bottom(i, j) };
     m.sheet(n, 2, false, false, |k, r| side_of(k, 0, r));
@@ -988,6 +1186,9 @@ fn disc(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
     };
     // k = 0 is the centre: the innermost quads pinch into a fan
     m.sheet(around, rings + 1, true, true, |s, k| at(s, k, true));
+    if spec.open {
+        return;
+    }
     m.sheet(around, rings + 1, true, false, |s, k| at(s, k, false));
     m.sheet(around, 2, true, true, |s, r| at(s, rings, r == 0));
 }
@@ -1007,6 +1208,9 @@ fn cylinder(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
         polar(i, r0 * profile_at(&spec.profile, z / h) + skin + hts[j * n + i] * spec.relief * spec.side, z)
     };
     m.sheet(around, rows, true, true, outer);
+    if spec.open {
+        return;
+    }
 
     let (wall, floor) = if spec.lithophane { (0.0, 0.0) } else { (spec.hollow, spec.base) };
     if !spec.lithophane && spec.hollow == 0.0 {
@@ -1049,6 +1253,9 @@ fn sphere(m: &mut Mesh, hts: &[f64], spec: &SculptureSpec) {
         at(i, j, (if v < 0.5 { north } else { south }) * (1.0 - w) + hts[j * n + i] * w)
     };
     let pole = |j: usize| at(0, j, if j == 0 { north } else { south });
+    // one skin from pole to pole
+    m.begin();
+    m.joined = true;
     m.sheet(around, n - 2, true, true, |i, j| ring(i, j + 1));
     m.fan(around, false, pole(0), |i| ring(i, 1));
     m.fan(around, true, pole(n - 1), |i| ring(i, n - 2));
@@ -1106,7 +1313,7 @@ mod sculpture_tests {
     use std::collections::HashMap;
 
     fn spec(shape: Shape) -> SculptureSpec {
-        SculptureSpec { n: 24, relief: 0.1, side: 100.0, base: 4.0, at: 0.0, shape, height: 120.0, profile: vec![0.6, 1.0, 0.5, 0.8], hollow: 0.0, lithophane: false }
+        SculptureSpec { n: 24, relief: 0.1, side: 100.0, base: 4.0, at: 0.0, shape, height: 120.0, profile: vec![0.6, 1.0, 0.5, 0.8], hollow: 0.0, lithophane: false, open: false, glb: false, to_metres: 0.001, palette: None }
     }
 
     fn bumps(n: usize) -> Vec<f64> {
@@ -1146,6 +1353,46 @@ mod sculpture_tests {
             let plate = SculptureSpec { lithophane: true, base: 0.8, relief: 2.2 / 100.0, ..spec(shape) };
             check(&plate, &format!("lithophane {shape:?}"));
         }
+    }
+
+    #[test]
+    fn a_glb_holds_together() {
+        let u32_at = |b: &[u8], k: usize| u32::from_le_bytes(b[k..k + 4].try_into().unwrap()) as usize;
+        for shape in [Shape::Tile, Shape::Disc, Shape::Cylinder, Shape::Sphere] {
+            for open in [false, true] {
+                let s = SculptureSpec { open, glb: true, base: if open { 0.0 } else { 4.0 }, palette: Palette::named("ink"), ..spec(shape) };
+                let hts = bumps(s.n);
+                let (tris, parts) = sculpture_parts(&hts, &s);
+                let glb = glb_bytes(&tris, &parts, &hts, &s, "W", 42);
+                // the header, the JSON chunk and the binary chunk add up
+                assert_eq!(&glb[0..4], b"glTF");
+                assert_eq!(u32_at(&glb, 8), glb.len());
+                let json_len = u32_at(&glb, 12);
+                assert_eq!((&glb[16..20], json_len % 4), (&b"JSON"[..], 0));
+                let json = std::str::from_utf8(&glb[20..20 + json_len]).unwrap();
+                let bin_len = u32_at(&glb, 20 + json_len);
+                assert_eq!(28 + json_len + bin_len, glb.len());
+                assert!(json.contains(&format!(r#""buffers":[{{"byteLength":{bin_len}}}]"#)), "{json}");
+                assert!(json.contains(r#""COLOR_0""#) && json.contains(r#""NORMAL""#));
+                assert_eq!(json.contains(r#""TEXCOORD_0""#), matches!(shape, Shape::Tile | Shape::Disc));
+                assert!(json.contains(&format!(r#""doubleSided":{open}"#)));
+                // the indices come last, three per triangle, each naming a point
+                let count = |after: &str| -> usize {
+                    let k = json.find(after).unwrap() + after.len();
+                    json[k..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+                };
+                let points = count(r#""componentType":5126,"count":"#);
+                assert_eq!(count(r#""componentType":5125,"count":"#), tris.len() * 3);
+                let indices = &glb[glb.len() - tris.len() * 12..];
+                assert!(indices.chunks(4).all(|c| (u32::from_le_bytes(c.try_into().unwrap()) as usize) < points));
+                // shared points: far fewer than three per triangle
+                assert!(points < tris.len() * 2, "{shape:?}: {points} points for {} triangles", tris.len());
+            }
+        }
+        // a surface is the top alone
+        let tile = |open| sculpture_parts(&bumps(24), &SculptureSpec { open, ..spec(Shape::Tile) }).0.len();
+        assert_eq!(tile(true), 2 * 23 * 23);
+        assert!(tile(false) > 2 * tile(true));
     }
 
     #[test]
