@@ -1,0 +1,9 @@
+// The README's "one field, three forms".
+work OneField {
+  field idea = sin(warp(clouds(scale: 1.6, detail: 2), amount: 0.2) * ~between(3, 5) * tau)
+
+  render image(idea, palette: ["#0a0a0c", "#ff4b2b", "#ffd9c2"])          // to look at
+  render sculpture(idea, format: "glb", mode: "surface", side: 80, relief: 0.14,
+                   palette: ["#1c1c21", "#ff4b2b", "#ffd9c2"])            // to hold
+  render sound(idea, duration: 8)                                         // to hear
+}

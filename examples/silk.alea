@@ -1,0 +1,14 @@
+// Silk: a cloth of noise, bent, and folded by a sine.
+// Every edition is another cloth: how it is bent, how many folds, which dye.
+
+work Silk {
+  let cloth = warp(clouds(scale: ~between(1, 2.2), detail: 2),
+                   amount: ~between(0.1, 0.35), scale: 2)
+  let folds = 0.5 + 0.5 * sin(cloth * ~between(4, 12) * tau)
+
+  render image(film(folds, 0.05), palette: choose {
+      ["#0a0a0c", "#ff4b2b", "#ffd9c2"]     // red
+    | ["#0a0a0c", "#2b4bff", "#dfe6ff"]     // blue
+    | ["#101014", "#c9ff3d", "#f6f7eb"]     // acid
+  })
+}

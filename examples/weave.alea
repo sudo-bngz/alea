@@ -1,0 +1,17 @@
+// Weave: one tile, turned one way or the other by a coin tossed in each
+// cell. The arcs always meet, so chance alone draws the whole path.
+
+work Weave {
+  let cells = floor(~between(7, 15))
+  let coin  = fract(noise(floor(x * cells) * 13.7, floor(y * cells) * 9.1, 4) * 40) < 0.5
+  let u = mix(fract(x * cells), 1 - fract(x * cells), coin)
+  let v = fract(y * cells)
+
+  // two quarter circles, round opposite corners
+  let arcs = min(abs(distance(u, v, 0, 0) - 0.5), abs(distance(u, v, 1, 1) - 0.5))
+  let path = threshold(0.5 - arcs, 0.5 - ~between(0.08, 0.2), 0.02)
+
+  render image(path, palette: choose {
+      ["#0a0a0c", "#efebe2"] | ["#ff4b2b", "#0a0a0c"] | ["#efebe2", "#2b4bff"] | ["#c9ff3d", "#101014"]
+  })
+}

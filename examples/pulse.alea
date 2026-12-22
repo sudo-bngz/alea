@@ -1,0 +1,17 @@
+// Pulse: a halftone that beats, and the drum it beats to.
+// The wave leaves the centre on every kick, and comes back to where it
+// started: the video loops without a seam.
+
+work Pulse {
+  let form = warp(blob(0.5, 0.5, size: ~between(0.5, 0.7), softness: 0.35), amount: 0.1)
+  let wave = 0.5 + 0.5 * sin((distance(x, y, 0.5, 0.5) * ~between(2, 4) - t * 8) * tau)
+  let ink  = dots(count: 40, size: 0.08 + 1.15 * form * wave)
+
+  let bars  = meter(120, bars: 4)                      // 8 seconds
+  let kick  = steps("X...X...", bars: bars, y: 0.1)
+  let ticks = euclid(choose { 5 | 7 | 11 }, 16, bars: bars, y: 0.8)
+
+  render video(ink, duration: bars.length,
+               palette: ["#0a0a0c", choose { "#ff4b2b" | "#c9ff3d" | "#8fa2ff" }],
+               sound: [notes(kick, "drum"), notes(ticks, "drum", gain: 0.5)])
+}
