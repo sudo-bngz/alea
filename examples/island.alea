@@ -1,0 +1,26 @@
+// Island: a small world on a block of sea, as a GLB for a game or a scene.
+// Every edition is another island: its coast, its mountains, and its climate.
+
+work Island {
+  let rough  = ~between(0.12, 0.3)
+  let relief = clouds(scale: ~between(2.5, 4)) * (1 - rough)
+             + clouds(scale: ~between(8, 12)) * rough
+
+  // high in the middle, under water at the edges; the sea is flat
+  let shore = smoothstep(0.5, 0.15, distance(x, y, 0.5, 0.5))
+  let land  = max(relief * shore * 1.5 - 0.22, 0)
+
+  let climate = choose {
+      [[0, "#0f4c75"], [0.02, "#e8d5a3"], [0.09, "#6a994e"],
+       [0.45, "#386641"], [0.7, "#7f7568"], [0.88, "#ffffff"]]   // temperate
+    | [[0, "#0b7a75"], [0.02, "#ffe8c2"], [0.12, "#f2a65a"],
+       [0.5, "#d1495b"], [1, "#5b2333"]]   // desert
+    | [[0, "#17263f"], [0.02, "#5f93b5"], [0.12, "#2f5f86"],
+       [0.35, "#7fb2cf"], [0.6, "#e6f3fa"]]   // arctic
+    | [[0, "#14141a"], [0.02, "#2a2a30"], [0.4, "#3b3336"],
+       [0.72, "#7a1f12"], [0.86, "#ff4b2b"], [1, "#ffd08a"]]   // volcanic
+  }
+
+  render sculpture(land, format: "glb", unit: "m", side: 100, base: 6,
+                   relief: ~between(0.22, 0.34), resolution: 256, palette: climate)
+}

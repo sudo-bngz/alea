@@ -1,0 +1,71 @@
+<!doctype html><meta charset="utf-8">
+<!-- Shows alea's GLB files for the README's pictures: see build.py. -->
+<style>
+@font-face { font-family: mono; src: url(/fonts/mono.ttf); }
+body { margin: 0; background: #0a0a0c; overflow: hidden; }
+#text { position: absolute; inset: 0; font: 26px mono; color: #efebe2; }
+#text div { position: absolute; white-space: pre; }
+.red { color: #ff4b2b; } .dim { color: #77747a; }
+</style>
+<canvas id="c"></canvas><div id="text"></div>
+<script type="importmap">{"imports": {"three": "/three/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from '/three/examples/jsm/loaders/STLLoader.js';
+import { GLTFLoader } from '/three/examples/jsm/loaders/GLTFLoader.js';
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#0a0a0c');
+const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 100);
+scene.add(new THREE.HemisphereLight('#dfe8ff', '#3a2a24', 1.5));
+const sun = new THREE.DirectionalLight('#fff1dc', 3.6);
+sun.position.set(-3, 3.2, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 12 });
+sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.012; sun.shadow.radius = 4;
+scene.add(sun);
+const loader = new GLTFLoader();
+const models = {};
+window.load = async (url) => {
+  let g;
+  if (url.endsWith('.stl')) {                      // millimetres, z up, no colours
+    const geometry = await new STLLoader().loadAsync(url);
+    geometry.rotateX(-Math.PI / 2);
+    g = { scene: new THREE.Group() };
+    g.scene.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide })));
+  } else g = await loader.loadAsync(url);
+  const box = new THREE.Box3().setFromObject(g.scene), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  g.scene.position.set(-mid.x, -box.min.y, -mid.z);
+  const holder = new THREE.Group();
+  holder.add(g.scene);
+  g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.material.roughness = 0.85; } });
+  models[url] = { holder, size };
+  return [size.x, size.y, size.z];
+};
+// items: [{url, x, y, scale, rise, turn, colour}]; camera: elevation (degrees), distance, height looked at
+window.draw = (w, h, items, cam, html = '') => {
+  renderer.setSize(w, h, false); canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  camera.aspect = w / h; camera.fov = cam.fov ?? 24; camera.updateProjectionMatrix();
+  const e = cam.elev * Math.PI / 180;
+  camera.position.set(0, cam.look + cam.dist * Math.sin(e), cam.dist * Math.cos(e));
+  camera.lookAt(0, cam.look, 0);
+  for (const m of Object.values(models)) scene.remove(m.holder);
+  for (const it of items) {
+    const m = models[it.url], s = it.scale / (it.by === 'height' ? m.size.y : Math.max(m.size.x, m.size.z));
+    m.holder.scale.set(s, s * Math.max(it.rise ?? 1, 0.02), s);
+    m.holder.position.set(it.x ?? 0, it.y ?? 0, it.z ?? 0);
+    m.holder.rotation.y = (it.turn ?? 0) * Math.PI / 180;
+    if (it.colour) m.holder.traverse((o) => { if (o.isMesh) o.material.color.set(it.colour); });
+    scene.add(m.holder);
+  }
+  renderer.render(scene, camera);
+  document.getElementById('text').innerHTML = html;
+};
+window.ready = true;
+</script>
