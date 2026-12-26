@@ -4397,4 +4397,37 @@ mod timeline_tests {
         assert!(bad("  let f = scene(x, 2) + 1").contains("a scene can't be used"));
         assert!(bad("  let f = timeline([scene(x, 2), fade(1), scene(y, 2)])\n  render image(f.cuts, width: 16)").contains("length, cues, index"));
     }
+
+    /// Tiles inside tiles change nothing: every pixel is what the whole field
+    /// gives there, on a frame larger than the largest tile and not a multiple of it.
+    #[test]
+    fn nested_tiles_give_the_same_pixels() {
+        let body = "  let far = merge([circle(0.1 + 0.2 * k, 0.3 + 0.1 * sin(t * 6 + k), 0.12, 0.003) for k in range(5)])\n  \
+                    let f = far * (1 - text(\"alea\", 0.5, 0.3, 0.1)) + move(ring(0.5, 0.5, 0.3), x: 0.1, y: t) * (x > 0.4) + stripes(9) * (y > 0.9)\n  \
+                    render image(f, width: 16)";
+        let ed = run(body, 1).unwrap();
+        let f = ed.renders[0].required_field(0, "f").unwrap();
+        let (w, h, t) = (300usize, 530usize, 0.37);
+        let px = crate::media::sample_frame(&f, w, h, t, 1);
+        let s = w.min(h) as f64;
+        let (ox, oy) = (0.5 - w as f64 / (2.0 * s), 0.5 - h as f64 / (2.0 * s));
+        for j in (0..h).step_by(3) {
+            for i in (0..w).step_by(3) {
+                let p = [ox + (i as f64 + 0.5) / s, oy + (j as f64 + 0.5) / s, t];
+                assert_eq!(px[j * w + i].to_bits(), f.eval(p, 1).to_bits(), "pixel {i}, {j}");
+            }
+        }
+    }
+
+    /// A shape painted through itself is sampled once, and looks as if it were twice.
+    #[test]
+    fn a_shape_can_be_its_own_alpha() {
+        let draw = |alpha: &str| {
+            let body = format!("  let a = circle(0.4 + 0.2 * t, 0.5, 0.4, 0.1)\n  render image(paint(a, palette: [\"#000000\", \"#c23b22\"], range: [0, 1], alpha: {alpha}), width: 16)");
+            let ed = run(&body, 1).unwrap();
+            ed.renders[0].visual("a painting").unwrap().rgb(60, 60, 0.5, 1, &crate::media::Palette::named("ink").unwrap(), None)
+        };
+        // written another way, the second can't be recognised as the same field
+        assert_eq!(draw("circle(0.4 + 0.2 * t, 0.5, 0.4, 0.1)"), draw("circle(0.4 + 0.2 * t, 0.5, 0.4, 0.1) + 0 * x"));
+    }
 }

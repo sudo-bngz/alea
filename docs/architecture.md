@@ -43,7 +43,8 @@ an `Edition`, in which no undrawn distribution remains.
 
 **Speed without changing a pixel.** Before a frame is computed, every part of
 the field that doesn't depend on the position (a moving train's centre, a fade)
-is reduced to a number. The frame is then cut into 32 × 32 tiles, and for each
+is reduced to a number. The frame is then cut into tiles (256 × 256, then 64 and 32
+inside them, each starting from what the larger one has left), and for each
 tile, interval arithmetic proves which parts are the same over the whole tile
 (a train far away is exactly 0 there) and replaces them by that value. What
 is left is compiled into a flat program over numbered slots (`compile.rs`),
