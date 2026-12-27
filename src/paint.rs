@@ -127,21 +127,59 @@ pub fn sequence_weights(n: usize, fade: f64, t: f64) -> Vec<f64> {
 
 pub type Pixels = Vec<[f32; 4]>;
 
+/// Whether two fields are written the same, part by part, so that they have
+/// the same values everywhere. `false` when it isn't plain to see.
+fn same(a: &Field, b: &Field, seen: &mut std::collections::HashSet<(*const Field, *const Field)>) -> bool {
+    match (a, b) {
+        (Field::Const(x), Field::Const(y)) => x.to_bits() == y.to_bits(),
+        (Field::X, Field::X) | (Field::Y, Field::Y) | (Field::T, Field::T) => true,
+        (Field::Neg(x), Field::Neg(y)) => same(x, y, seen),
+        (Field::Bin(o, x1, x2), Field::Bin(p, y1, y2)) => o == p && same(x1, y1, seen) && same(x2, y2, seen),
+        (Field::Call(f, xs), Field::Call(g, ys)) => f == g && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same(x, y, seen)),
+        (Field::Ref(x) | Field::Memo { inner: x, .. }, Field::Ref(y) | Field::Memo { inner: y, .. }) => {
+            // each pair once: a pair already met is either the same or has ended the search
+            std::sync::Arc::ptr_eq(x, y) || !seen.insert((std::sync::Arc::as_ptr(x), std::sync::Arc::as_ptr(y))) || same(x, y, seen)
+        }
+        (Field::Remap { inner: i, x: x1, y: y1 }, Field::Remap { inner: j, x: x2, y: y2 }) => {
+            (std::sync::Arc::ptr_eq(i, j) || same(i, j, seen)) && same(x1, x2, seen) && same(y1, y2, seen)
+        }
+        (
+            Field::Raster { img: i, cx: a1, cy: b1, width: c1, angle: d1 },
+            Field::Raster { img: j, cx: a2, cy: b2, width: c2, angle: d2 },
+        ) => std::sync::Arc::ptr_eq(i, j) && same(a1, a2, seen) && same(b1, b2, seen) && same(c1, c2, seen) && same(d1, d2, seen),
+        _ => false,
+    }
+}
+
 /// The painting drawn on a `w`×`h` frame at moment `t`, its unit square
 /// centred as everywhere in alea. RGBA, from 0 to 1.
 pub fn draw(p: &Paint, w: usize, h: usize, t: f64) -> Pixels {
     match p {
         Paint::Flat(c) => vec![[c[0], c[1], c[2], 1.0]; w * h],
         Paint::Field { field, seed, stops, range, alpha, bounds } => {
-            let vals = crate::media::sample_frame(field, w, h, t, *seed);
+            let now = field.at_time(t, *seed);
+            let vals = crate::media::sample_frame_raw(&now, w, h, t, *seed);
             let b = range.unwrap_or_else(|| *bounds.get_or_init(|| crate::media::animation_bounds(field, 96, 96, *seed)));
-            let a = alpha.as_ref().map(|f| crate::media::sample_frame(f, w, h, t, *seed));
+            let a = alpha.as_ref().and_then(|f| {
+                let f = f.at_time(t, *seed);
+                // a shape painted through itself: the same values, already there
+                if same(&now, &f, &mut std::collections::HashSet::new()) { None } else { Some(crate::media::sample_frame_raw(&f, w, h, t, *seed)) }
+            });
+            let a = if alpha.is_some() { Some(a.as_ref().unwrap_or(&vals)) } else { None };
+            // neighbours often hold the same value: its colour is kept
+            let mut last = (f64::NAN.to_bits(), [0.0f32; 3]);
+            let mut first = true;
             vals.iter()
                 .enumerate()
                 .map(|(k, v)| {
-                    let c = stops.color(crate::media::normalize(*v, b));
-                    let alpha = a.as_ref().map_or(1.0, |a| if a[k].is_finite() { a[k].clamp(0.0, 1.0) } else { 0.0 });
-                    [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, alpha as f32]
+                    if first || v.to_bits() != last.0 {
+                        let c = stops.color(crate::media::normalize(*v, b));
+                        last = (v.to_bits(), [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0]);
+                        first = false;
+                    }
+                    let c = last.1;
+                    let alpha = a.map_or(1.0, |a| if a[k].is_finite() { a[k].clamp(0.0, 1.0) } else { 0.0 });
+                    [c[0], c[1], c[2], alpha as f32]
                 })
                 .collect()
         }

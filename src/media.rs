@@ -817,37 +817,64 @@ pub fn sample_frame_raw(f: &Field, w: usize, h: usize, t: f64, seed: u64) -> Vec
     use crate::bounds::{Culler, Iv, Tile};
     // The frame is computed in tiles; for each tile the field is first
     // simplified to what can actually change there (see bounds.rs).
-    const TS: usize = 32;
+    // Large tiles first, then smaller ones inside them: what a large tile has
+    // already proven constant is not looked at again by the small ones.
+    const LEVELS: [usize; 3] = [256, 64, 32];
     let s = w.min(h) as f64;
     let (ox, oy) = (0.5 - w as f64 / (2.0 * s), 0.5 - h as f64 / (2.0 * s));
     let cx = |px: usize| ox + (px as f64 + 0.5) / s;
     let cy = |py: usize| oy + (py as f64 + 0.5) / s;
-    par_map(h.div_ceil(TS), |band| {
-        let (y0, y1) = (band * TS, ((band + 1) * TS).min(h));
-        let mut out = vec![0.0; (y1 - y0) * w];
-        for x0 in (0..w).step_by(TS) {
-            let x1 = (x0 + TS).min(w);
-            let tile = Tile { x: Iv { lo: cx(x0), hi: cx(x1 - 1) }, y: Iv { lo: cy(y0), hi: cy(y1 - 1) }, t };
-            let local = Culler::new().fold(f, tile, seed);
-            if tree_walk() {
-                for py in y0..y1 {
-                    let y = cy(py);
-                    for px in x0..x1 {
-                        out[(py - y0) * w + px] = local.eval([cx(px), y, t], seed);
-                    }
+
+    struct Frame<'a> {
+        cx: &'a dyn Fn(usize) -> f64,
+        cy: &'a dyn Fn(usize) -> f64,
+        w: usize,
+        top: usize,
+        t: f64,
+        seed: u64,
+    }
+    /// The pixels [x0, x1) × [y0, y1) of `f`, simplified at each level.
+    fn fill(f: &Field, fr: &Frame, level: usize, (x0, x1): (usize, usize), (y0, y1): (usize, usize), out: &mut [f64]) {
+        let ts = LEVELS[level];
+        for ty in (y0..y1).step_by(ts) {
+            for tx in (x0..x1).step_by(ts) {
+                let (ex, ey) = ((tx + ts).min(x1), (ty + ts).min(y1));
+                let tile = Tile {
+                    x: Iv { lo: (fr.cx)(tx), hi: (fr.cx)(ex - 1) },
+                    y: Iv { lo: (fr.cy)(ty), hi: (fr.cy)(ey - 1) },
+                    t: fr.t,
+                };
+                let local = Culler::new().fold(f, tile, fr.seed);
+                if level + 1 < LEVELS.len() && local.constant().is_none() {
+                    fill(&local, fr, level + 1, (tx, ex), (ty, ey), out);
+                    continue;
                 }
-                continue;
-            }
-            // The simplified tile, compiled once, then run for each pixel.
-            let prog = crate::compile::Program::new(&local, seed);
-            let mut slots = prog.slots(t);
-            for py in y0..y1 {
-                let y = cy(py);
-                for px in x0..x1 {
-                    out[(py - y0) * w + px] = prog.run(&mut slots, cx(px), y);
+                if tree_walk() {
+                    for py in ty..ey {
+                        let y = (fr.cy)(py);
+                        for px in tx..ex {
+                            out[(py - fr.top) * fr.w + px] = local.eval([(fr.cx)(px), y, fr.t], fr.seed);
+                        }
+                    }
+                    continue;
+                }
+                // The simplified tile, compiled once, then run for each pixel.
+                let prog = crate::compile::Program::new(&local, fr.seed);
+                let mut slots = prog.slots(fr.t);
+                for py in ty..ey {
+                    let y = (fr.cy)(py);
+                    for px in tx..ex {
+                        out[(py - fr.top) * fr.w + px] = prog.run(&mut slots, (fr.cx)(px), y);
+                    }
                 }
             }
         }
+    }
+    par_map(h.div_ceil(LEVELS[0]), |band| {
+        let (y0, y1) = (band * LEVELS[0], ((band + 1) * LEVELS[0]).min(h));
+        let mut out = vec![0.0; (y1 - y0) * w];
+        let fr = Frame { cx: &cx, cy: &cy, w, top: y0, t, seed };
+        fill(f, &fr, 0, (0, w), (y0, y1), &mut out);
         out
     })
     .concat()

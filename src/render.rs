@@ -140,18 +140,24 @@ fn video(ed: &Edition, r: &Render, path: &Path) -> Res<()> {
         ),
         media::Visual::Paint(_) => (None, None),
     };
-    for k in 0..frames {
-        let t = k as f64 / frames as f64;
-        let rgb = match &still {
-            Some(f) => media::frame_rgb(f, s.w, s.h, t, ed.seed, &s.stops, b),
-            None => visual.rgb(s.w, s.h, t, ed.seed, &s.stops, None),
-        };
-        if stdin.write_all(&rgb).is_err() {
-            broken = true; // ffmpeg stopped early: its own message is reported below
-            break;
-        }
-        if progress {
-            eprint!("\r  video      frame {}/{frames}", k + 1);
+    // Frames don't depend on each other: a few at a time, written in order.
+    let batch = (2 * rayon::current_num_threads()).min(16);
+    'frames: for start in (0..frames).step_by(batch) {
+        let rendered = media::par_map(batch.min(frames - start), |j| {
+            let t = (start + j) as f64 / frames as f64;
+            match &still {
+                Some(f) => media::frame_rgb(f, s.w, s.h, t, ed.seed, &s.stops, b),
+                None => visual.rgb(s.w, s.h, t, ed.seed, &s.stops, None),
+            }
+        });
+        for (j, rgb) in rendered.iter().enumerate() {
+            if stdin.write_all(rgb).is_err() {
+                broken = true; // ffmpeg stopped early: its own message is reported below
+                break 'frames;
+            }
+            if progress {
+                eprint!("\r  video      frame {}/{frames}", start + j + 1);
+            }
         }
     }
     if progress {
